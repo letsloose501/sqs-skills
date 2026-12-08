@@ -56,6 +56,7 @@ edits. The free checks say X. Run it?"
 | What do people actually type to reach it | `sqs.py cases <skill> --from-history` - free, reads local transcripts |
 | What should I change in this skill | `sqs.py improve <skill>` - findings with fixes, your requests, your [mistakes journal](references/mistakes-journal.md) |
 | Was it followed to the end | `sqs.py improve <skill> --transcripts <dir>`, then [judging-sessions.md](references/judging-sessions.md) - judging is **paid, ask first** |
+| Did it do what I named, in real sessions | `sqs.py replay <skill>` - free; [replay.md](references/replay.md) |
 | Which skill to write next, or which one keeps missing | `sqs.py discover` - free, reads local transcripts; then propose from [from-history.md](references/from-history.md) |
 | Switching the gate on over an old tree | `sqs.py baseline create`, then `check --baseline` |
 | One line per layer, for a decision | `sqs.py check <skill> --format board` |
@@ -228,10 +229,9 @@ un-silenced by the next person who reads the file, including you.
 - [judging-sessions.md](references/judging-sessions.md) - a skill's loads judged: two
   verdicts each, then drafts.
 - [mistakes-journal.md](references/mistakes-journal.md) - recording a mistake, reviewing
-  the journal into rules and gates, and what `improve` reads from it.
+  the journal into rules and gates.
 - [porting.md](references/porting.md) - moving a skill to another harness: read the
-  target's own page now, plan against it, write a copy, never the original. Open it before
-  changing a skill for a harness it was not written for.
+  target's own page now, plan against it, write a copy, never the original.
 - [editing-this-suite.md](references/editing-this-suite.md) - the audit, the golden
   corpus and the generated pages, which all have to agree before a change is done. Open
   it before changing a rule, a harness or the evaluation layer of this suite itself.

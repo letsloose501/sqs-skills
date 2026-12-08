@@ -1076,6 +1076,30 @@ def _print_unloaded(u):
         print(f"     ~  {' '.join(x['prompt'].split())[:70]}   ran {', '.join(x['scripts'])}")
 
 
+def cmd_replay(skills, history_dir, policy_path, enforce, fmt="text"):
+    """`sqs.py replay <skill>` - a behaviour policy asserted over the real sessions.
+
+    Free: it reads local transcripts and starts no agent. Two rates, kept apart
+    (impermissible violated, permissible violated), each over the loads the item applied
+    to - see `evaluation/replay.py` for the policy file and what the figures cannot show.
+    Observe mode: the exit code stays 0 unless `--enforce`, which fails on any violation
+    in the version that matches the current SKILL.md.
+    """
+    from evaluation import replay  # noqa: PLC0415
+    results = [replay.run(s, history_dir, policy_path) for s in skills]
+    if fmt == "json":
+        print(json.dumps(results, ensure_ascii=False, indent=2, default=str))
+    else:
+        print("\n\n".join(replay.render(r) for r in results))
+    bad = 2 if any("error" in r for r in results) else 0
+    if enforce and not bad:
+        for r in results:
+            for label, v in r["versions"].items():
+                if r["version_info"].get(label, {}).get("same_as_current") and v["violations"]:
+                    bad = 1
+    return bad
+
+
 def cmd_discover(skills, history_dir, fmt="text", journal_dir=None):
     """`sqs.py discover` - what the history says to build or to fix, across the tree.
 
@@ -1247,7 +1271,7 @@ def main(argv=None):
                                  description="quality suite for Agent Skills")
     ap.add_argument("command", help="check | all | " + " | ".join(sorted(MODULES.values()))
                     + " | fix | eval | baseline | explain | rules | harnesses | new | route"
-                    + " | improve | discover")
+                    + " | improve | discover | replay")
     ap.add_argument("args", nargs="*", help="skill names, a rule code, or a new skill's name")
     ap.add_argument("--skills-dir")
     ap.add_argument("--trust-target", action="store_true",
@@ -1333,6 +1357,11 @@ def main(argv=None):
                          "free; the judging is paid, and never starts from here")
     ap.add_argument("--max-loads", type=int, default=12,
                     help="improve --transcripts: how many of the latest loads (default 12)")
+    ap.add_argument("--policy", metavar="FILE",
+                    help="replay: the behaviour policy (default: evals/policy.json in the skill)")
+    ap.add_argument("--enforce", action="store_true",
+                    help="replay: exit 1 when a policy item is violated. Off by default: "
+                         "a new gate reports first, and blocks once its false positives are seen")
     a = ap.parse_args(argv)
 
     if a.command == "explain":
@@ -1419,6 +1448,8 @@ def main(argv=None):
         modules = list(CHECK_MODULES)
     elif a.command == "improve":
         modules = list(CHECK_MODULES) + ["evals"]
+    elif a.command == "replay":
+        modules = []                      # reads transcripts only: no module runs
     elif a.command in set(MODULES.values()) | {"fix"}:
         modules = [a.command]
     else:
@@ -1503,6 +1534,9 @@ def main(argv=None):
         if rc == 0 and not a.quiet:
             print("nothing to fix" if not a.apply else "done")
         return rc
+
+    if a.command == "replay":
+        return cmd_replay(skills, a.history_dir, a.policy, a.enforce, a.format)
 
     results = [(s.folder, collect(s, modules, cfg, skill_registry, engine, world))
                for s in skills]

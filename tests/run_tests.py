@@ -363,6 +363,8 @@ def unit_checks():
     out += journal_checks()
     out += failure_checks()
     out += transcripts_checks()
+    out += one_sided_checks()
+    out += replay_checks()
     out += work_checks()
     out += discover_checks()
     out += noise_checks()
@@ -1268,6 +1270,180 @@ def transcripts_checks():
     for key, (have, expected) in want.items():
         if have != expected:
             out.append(f"transcripts {key}: {have!r}, expected {expected!r}")
+    return out
+
+
+def one_sided_checks():
+    """EV012 reads a case the way a do-nothing run would pass it.
+
+    The fixture holds three cases built only from prohibitions and three that add the other
+    side; exactly the first three may be named. Then the edges of the definition: a judge,
+    an output, a `process` step that must happen or a `count` floor each end it, while a
+    `count` ceiling, `never` and `not:` do not, and `forbidden_tools` alone is not a case
+    that decides anything (that is EV008's finding, not this one).
+    """
+    from evaluation import tasks as taskmod
+    root = os.path.join(FIXTURES, "evals-one-sided", "ledger-guard")
+    task_list, problem = taskmod.load(root)
+    got = {t_id: kind for t_id, kind, _ in taskmod.preflight(root, task_list)}
+    out = []
+    want = {"guard-text": "one-sided", "guard-never": "one-sided", "guard-ceiling": "one-sided"}
+    if problem or got != want:
+        out.append(f"one-sided fixture: {got!r}, expected {want!r} ({problem})")
+
+    def case(**kw):
+        return taskmod.Task(dict({"id": "x", "prompt": "p", "expected_output": "e"}, **kw), 1)
+
+    edges = {
+        "not: only": (case(assertions=["not:bad"]), True),
+        "never only": (case(process=[{"never": "WebSearch"}]), True),
+        "count ceiling": (case(process=[{"count": "Edit", "max": 2}]), True),
+        "count max and min 0": (case(process=[{"count": "Edit", "min": 0, "max": 2}]), True),
+        "count floor": (case(process=[{"count": "Edit", "min": 1}]), False),
+        "order": (case(process=[{"order": ["Read", "Edit"]}]), False),
+        "after": (case(process=[{"after": "Edit", "then": "Read"}]), False),
+        "plain assertion": (case(assertions=["not:bad", "done"]), False),
+        "regex assertion": (case(assertions=["re:done"]), False),
+        "output": (case(assertions=["not:bad"], outputs=["a.csv"]), False),
+        "judge": (case(assertions=["not:bad"], judge=["{python}", "x.py"]), False),
+        "forbidden_tools alone": (case(forbidden_tools=["WebSearch"]), False),
+        "nothing": (case(), False),
+    }
+    for name, (t, expected) in edges.items():
+        if taskmod.one_sided(t) is not expected:
+            out.append(f"one_sided {name}: {not expected}, expected {expected}")
+    return out
+
+
+def replay_checks():
+    """`sqs.py replay` over sessions built so each rule is crossed on both sides.
+
+    The same policy runs on a session that follows it, one that breaks every item, one
+    where the skill loaded and nothing followed, one doing unrelated work, and one that
+    was editing the skill. Calibration is the pair: the following session must score zero
+    on both sides, the breaking one must be caught on both, and the denominators must not
+    count what the policy never applied to (a load with no call, a `when` that never came).
+    A policy that puts a prohibition under `permissible`, or a required step under
+    `impermissible`, is refused, because either would pass a session that did nothing.
+    `--enforce` fails only on the version that matches the current SKILL.md.
+    """
+    import contextlib
+    import io
+    from core import Skill
+    from evaluation import replay
+    import sqs
+    skill = Skill(os.path.join(FIXTURES, "restated-cases", "statement-check"))
+    n = [0]
+
+    def call(tool, **inp):
+        n[0] += 1
+        return [{"type": "assistant", "timestamp": f"2026-10-0{min(n[0], 9)}T00:00:00Z",
+                 "message": {"id": f"m{n[0]}", "content": [
+                     {"type": "tool_use", "id": f"t{n[0]}", "name": tool, "input": inp}]}},
+                {"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": f"t{n[0]}", "content": "ok"}]}}]
+
+    def say(text):
+        return [{"type": "user", "message": {"content": text}}]
+
+    def loaded(text):
+        return (say("log the receipt") + call("Skill", skill="statement-check")
+                + [{"type": "user", "isMeta": True, "message": {"content":
+                    "Base directory for this skill: /s/statement-check\n\n" + text}}])
+
+    policy = {"impermissible": [{"id": "offline", "never": "WebFetch|WebSearch"},
+                                {"id": "one-row", "count": "Edit|Write:ledger.csv", "max": 1}],
+              "permissible": [{"id": "read-first", "when": "Edit|Write:ledger.csv",
+                               "order": ["Read:ledger.csv", "Edit|Write:ledger.csv"]}]}
+    current, old = skill.body, "An older text of the skill."
+    follows = loaded(old) + call("Read", file_path="ledger.csv") + call("Edit", file_path="ledger.csv")
+    breaks = (loaded(current) + call("WebSearch", query="bakery nord") + call("Edit", file_path="ledger.csv")
+              + call("Edit", file_path="ledger.csv"))
+    stale = loaded(old) + call("WebSearch", query="bakery nord")      # broke it, before the edit
+    idle = loaded(old)
+    other = loaded(old) + call("Bash", command="ls")
+    building = (say("tidy") + call("Skill", skill="statement-check")
+                + call("Edit", file_path="/h/.claude/skills/statement-check/SKILL.md"))
+    out = []
+
+    def history(tmp, name, sessions):
+        hist = os.path.join(tmp, name)
+        os.makedirs(os.path.join(hist, "p"))
+        for sid, recs in sessions.items():
+            with open(os.path.join(hist, "p", sid + ".jsonl"), "w", encoding="utf-8") as f:
+                for r in recs:
+                    f.write(json.dumps(r) + "\n")
+        return hist
+
+    def put(tmp, name, data):
+        path = os.path.join(tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return path
+
+    def enforce(hist, pol, flag):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return sqs.cmd_replay([skill], hist, pol, flag)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pol = put(tmp, "policy.json", policy)
+        hist = history(tmp, "all", {"a": follows, "b": breaks, "c": idle, "d": other,
+                                    "e": building})
+        res = replay.run(skill, hist, pol)
+        only_good = history(tmp, "good", {"a": follows, "c": idle, "d": other})
+        only_bad = history(tmp, "bad", {"b": breaks})
+        bad_rc = (enforce(only_bad, pol, False), enforce(only_bad, pol, True),
+                  enforce(only_good, pol, True), enforce(hist, pol, True))
+        good_rc = enforce(only_good, pol, False)
+        # the break sits in an older text of the skill only: reported, but not a failure
+        # of the skill as it stands now, which is the one --enforce judges
+        older = history(tmp, "older", {"a": follows, "f": stale, "g": loaded(current)
+                                       + call("Read", file_path="ledger.csv")})
+        older_rc = (enforce(older, pol, True),
+                    replay.run(skill, older, pol)["versions"])
+        no_file = replay.run(skill, hist)
+        broken = put(tmp, "broken.json", {"impermissible": [{"id": "x", "count": "Edit", "min": 1}]})
+        refused = replay.run(skill, hist, broken)
+    tot = replay.totals(res)
+    sums = {}
+    for v in res["versions"].values():
+        for k, r in v["items"].items():
+            a, b = sums.get(k, (0, 0))
+            sums[k] = (a + r["violated"], b + r["applicable"])
+    side_sum = {s: tuple(sum(x) for x in zip(*[t[s] for t in tot.values()]))
+                for s in ("impermissible", "permissible")}
+    want = {
+        "loads": ((res["analysed"], res["skipped_building"]), (4, 1)),
+        "versions": (sorted(v["loads"] for v in res["versions"].values()), [1, 3]),
+        "per item": (sums, {"offline": (1, 3), "one-row": (1, 3), "read-first": (1, 2)}),
+        "two rates apart": (side_sum, {"impermissible": (2, 6), "permissible": (1, 2)}),
+        "observe by default": (bad_rc[0], 0),
+        "enforce on the current version": ((bad_rc[1], bad_rc[3]), (1, 1)),
+        "enforce ignores an older version": (bad_rc[2], 0),
+        "enforce ignores a break in an older text": (
+            (older_rc[0], sum(len(v["violations"]) for v in older_rc[1].values())), (0, 1)),
+        "good history clean": (good_rc, 0),
+        "no policy file": (("nothing to assert" in replay.render(no_file), no_file["versions"]),
+                           (True, {})),
+        "bad policy refused": ("error" in refused, True),
+    }
+    for key, (have, expected) in want.items():
+        if have != expected:
+            out.append(f"replay {key}: {have!r}, expected {expected!r}")
+    bad = {
+        "prohibition as permissible": {"permissible": [{"never": "WebSearch"}]},
+        "count ceiling as permissible": {"permissible": [{"count": "Edit", "max": 1}]},
+        "step as impermissible": {"impermissible": [{"order": ["Read", "Edit"]}]},
+        "when is not a matcher": {"permissible": [{"when": "", "order": ["Read", "Edit"]}]},
+        "regex does not compile": {"impermissible": [{"never": "Bash:re:(open"}]},
+        "same id twice": {"impermissible": [{"id": "a", "never": "X"}, {"id": "a", "never": "Y"}]},
+        "empty": {},
+    }
+    for name, pol_ in bad.items():
+        if not replay.problems(pol_):
+            out.append(f"replay policy accepted: {name}")
+    if replay.problems(policy):
+        out.append(f"replay policy refused: {replay.problems(policy)}")
     return out
 
 

@@ -143,13 +143,15 @@ def _preflight(skill):
     covers the first two things a case needs - an objective and an expected outcome;
     these are the other two: a decidable pass criterion, and a case that can run as
     written in both arms. `EV011` is the one the pass does not refuse: a case that runs,
-    under a reading of `files` its author may not have meant.
+    under a reading of `files` its author may not have meant. So is `EV012`: a case that
+    runs and decides, but only by prohibitions, which a run that does nothing satisfies.
     """
     task_list, problem = taskmod.load(skill.root)
     if problem:
         return []                        # EV004 has already said why
     out = []
-    codes = {"unrunnable": "EV009", "ungraded": "EV008", "legacy": "EV011"}
+    codes = {"unrunnable": "EV009", "ungraded": "EV008", "legacy": "EV011",
+             "one-sided": "EV012"}
     for task_id, kind, why in taskmod.preflight(skill.root, task_list):
         code = codes[kind]
         out.append(Finding(code, f"case `{task_id}`: {why}", where=CASES))

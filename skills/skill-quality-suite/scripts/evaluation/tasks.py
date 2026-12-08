@@ -442,6 +442,30 @@ def _bad_regex(a):
     return ""
 
 
+def one_sided(t):
+    """True when the case decides something, but only by prohibitions.
+
+    run-assert-eval reports two rates for one reason: an agent that refuses everything
+    scores perfectly on "did what it must not". The same holds for a case here. `not:`
+    assertions, `never` and a `count` ceiling are all satisfied by a run that produced
+    nothing, so a case built only from them cannot fail a skill that does no work. Any
+    one thing the run has to *do* ends it: an assertion that is not a `not:`, an output,
+    a judge, or a process step that must happen.
+    """
+    if not (t.graded or t.process_items):
+        return False                                   # ungraded: another finding
+    if t.judge is not None or t.outputs:
+        return False
+    if any(not a.startswith("not:") for a in t.assertions):
+        return False
+    for item in t.process_items:
+        if "order" in item or "after" in item:
+            return False
+        if "count" in item and (item.get("min") or 0) >= 1:
+            return False
+    return True
+
+
 def preflight(skill_root, task_list):
     """[(task id, "ungraded" | "unrunnable" | "legacy", why)] - what a run would waste
     money on, or read differently from what its author meant.
@@ -504,6 +528,12 @@ def preflight(skill_root, task_list):
                      "are not read here" if t.expectations else "")
             out.append((t.id, "ungraded", "no `assertions`, `outputs`, `judge` or `process` "
                                           f"- nothing decides whether it passed{extra}"))
+        elif one_sided(t):
+            out.append((t.id, "one-sided",
+                        "every check is a prohibition (`not:` assertions, `never` or a "
+                        "`count` ceiling), so a run that does nothing passes it. Add what "
+                        "the run has to do: a positive assertion, an `outputs` entry, a "
+                        "`judge`, or a `process` `order`/`after`/`count` with `min`"))
         if t.legacy_outputs:
             names = ", ".join(f"`{f}`" for f in t.legacy_outputs)
             out.append((t.id, "legacy",

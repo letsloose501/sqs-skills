@@ -136,6 +136,9 @@ def _loads_in(path, names):
                         tool, inp = b.get("name"), b.get("input") or {}
                         key = history.redact(history._call_key(tool, inp))
                         cur["entries"].append(("call", f"{tool}: {_cut(key, MAX_CALL)}"))
+                        # the whole call, uncut, for `replay`: a policy matches on the
+                        # input, and a cut at 300 chars could hide the part it names
+                        cur.setdefault("calls", []).append((tool, key))
     return out
 
 

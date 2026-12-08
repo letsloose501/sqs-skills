@@ -11,7 +11,7 @@ description: >-
 
 # Quality rules
 
-Every finding the suite can emit, all 106 of them, rendered from `scripts/rules.py`.
+Every finding the suite can emit, all 107 of them, rendered from `scripts/rules.py`.
 
 `sqs.py explain <CODE>` prints the same reasoning at the terminal, and `sqs.py rules --module security` lists one module.
 
@@ -172,6 +172,7 @@ Whether anything would notice the skill breaking: the eval files, the routing in
 | `EV009` | error | high | low | no | Eval case cannot run as written |
 | `EV010` | info | high | medium | no | Trigger cases repeat the description |
 | `EV011` | warning | high | low | no | Eval case uses `files` for an output |
+| `EV012` | info | high | low | no | Eval case can be passed by doing nothing |
 
 ### EV001 - Routing invariant broken
 
@@ -238,6 +239,12 @@ Whether anything would notice the skill breaking: the eval files, the routing in
 **Why it matters.** In skill-creator's `evals.json`, which this set is read as, `files` are input paths inside the skill. This suite used to read them as outputs, so an entry that is not a file in the skill is still graded that way - the case runs - but the same file means something else to every other tool that reads it, and a missing input looks exactly like an old-style output.
 
 **Fix.** Move outputs to `outputs`. If the entry was an input, put the file under the skill at that path.
+
+### EV012 - Eval case can be passed by doing nothing
+
+**Why it matters.** Every check in the case is a prohibition - `not:` assertions, a `never` or a `count` ceiling - so a run that produced nothing satisfies all of them. run-assert-eval reports two rates for this reason: an agent that refuses everything scores perfectly on what it must not do, so a case has to also ask for something to be done. `forbidden_tools` and `max_tool_calls` do not decide a case, and are not counted either way.
+
+**Fix.** Add the other side: an assertion that is not a `not:`, an `outputs` entry, a `judge`, or a `process` item that must happen (`order`, `after`, `count` with `min`). Keep the prohibitions - they now mean something.
 
 ## publish (PBxxx)
 

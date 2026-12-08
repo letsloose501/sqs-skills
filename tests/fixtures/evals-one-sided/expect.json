@@ -1,0 +1,7 @@
+{
+  "note": "The two-sided rule from run-assert-eval: an agent that does nothing scores perfectly on everything it must not do. `guard-text` (only `not:`), `guard-never` (only a `never`) and `guard-ceiling` (only a `count` ceiling) are all satisfied by a run that produced nothing, so EV012 names them. `both-sides-*` each add the other side - a positive assertion, a `process` order, an output - and are the silent half; which cases fire is pinned in tests/run_tests.py `one_sided_checks`, because `expect` only sees codes.",
+  "command": "evals",
+  "expect": [
+    "EV012"
+  ]
+}

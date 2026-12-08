@@ -1,0 +1,43 @@
+{
+  "skill_name": "ledger-guard",
+  "evals": [
+    {
+      "id": "guard-text",
+      "prompt": "Log this receipt: 12.40 EUR at Bakery Nord",
+      "expected_output": "a row appended and the balance printed",
+      "assertions": ["not:could not", "not:error"]
+    },
+    {
+      "id": "guard-never",
+      "prompt": "Log this receipt: 3.10 EUR at the kiosk",
+      "expected_output": "a row appended without leaving the machine",
+      "process": [{"id": "offline", "never": "WebFetch|WebSearch"}]
+    },
+    {
+      "id": "guard-ceiling",
+      "prompt": "Log this receipt: 7.00 EUR at the market",
+      "expected_output": "exactly one row appended",
+      "process": [{"id": "one-row", "count": "Edit|Write:ledger.csv", "max": 1}]
+    },
+    {
+      "id": "both-sides-text",
+      "prompt": "Log this receipt: 12.40 EUR at Bakery Nord",
+      "expected_output": "a row appended and the balance printed",
+      "assertions": ["not:could not", "12.40"]
+    },
+    {
+      "id": "both-sides-process",
+      "prompt": "Log this receipt: 3.10 EUR at the kiosk",
+      "expected_output": "the ledger read, then one row appended, offline",
+      "process": [{"id": "offline", "never": "WebFetch|WebSearch"},
+                  {"id": "read-first", "order": ["Read:ledger.csv", "Edit|Write:ledger.csv"]}]
+    },
+    {
+      "id": "both-sides-output",
+      "prompt": "Log this receipt: 7.00 EUR at the market",
+      "expected_output": "ledger.csv created with the row",
+      "assertions": ["not:could not"],
+      "outputs": ["ledger.csv"]
+    }
+  ]
+}

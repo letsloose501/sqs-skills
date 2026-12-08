@@ -554,6 +554,16 @@ _ROWS = {
               "and a missing input looks exactly like an old-style output.",
               "Move outputs to `outputs`. If the entry was an input, put the file under the "
               "skill at that path.", False),
+    "EV012": ("info", "Eval case can be passed by doing nothing",
+              "Every check in the case is a prohibition - `not:` assertions, a `never` or a "
+              "`count` ceiling - so a run that produced nothing satisfies all of them. "
+              "run-assert-eval reports two rates for this reason: an agent that refuses "
+              "everything scores perfectly on what it must not do, so a case has to also "
+              "ask for something to be done. `forbidden_tools` and `max_tool_calls` do not "
+              "decide a case, and are not counted either way.",
+              "Add the other side: an assertion that is not a `not:`, an `outputs` entry, a "
+              "`judge`, or a `process` item that must happen (`order`, `after`, `count` "
+              "with `min`). Keep the prohibitions - they now mean something.", False),
 
     # ---- CB: capabilities ------------------------------------------------------
     "CB001": ("info", "Bundled script can reach the network",
@@ -770,6 +780,7 @@ GRADES = {
     "EV009": ("high", "low"),    # a placeholder, a path and a compile - all exact
     "EV010": ("high", "medium"), # whole-word match is exact; a one-verb fork wording is a fair case
     "EV011": ("high", "low"),    # a path looked up in the skill - exact
+    "EV012": ("high", "low"),    # the absence of any positive check, read off the file
 
     # capabilities: `ast` reads an import or a call exactly, CB002/CB003 only ever fire
     # that way. CB001 also fires off a command-name regex for non-Python scripts, the
