@@ -75,6 +75,12 @@ shortcuts a model takes when it does this from memory.
      not, and count only what two runs of it agree on (scenarist, 12.12.2026, one case: the
      viewer lens caught 3 of 3 plants like the grounding lens; grounding was kept for six gaps
      both of its runs named and no lens did).
+   - **Strip what you wrote knowing the find from the blind input.** When you made the
+     artifact under test after reading the find, your own notes about it (a warning, a
+     count, a fix) already carry the find's verdict, and an agent given them confirms your
+     wording, not the find. Give both methods only the part neither was written from (rolik,
+     12.12.2026, one case: the passport's block 9 already named the long talking stretches,
+     so the two blind runs got block 6 and the beat list only).
    - **A check script built from a find is tried on a known-good and a known-bad input
      before `keep`**, and the numbers quoted are the ones that script prints, not those of
      the prototype (its self-test first missed its own planted defect).
