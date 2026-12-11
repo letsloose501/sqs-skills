@@ -61,6 +61,7 @@ edits. The free checks say X. Run it?"
 | Switching the gate on over an old tree | `sqs.py baseline create`, then `check --baseline` |
 | One line per layer, for a decision | `sqs.py check <skill> --format board` |
 | Writing a new skill | `sqs.py new <name> [--seed WORD]`, then [creating-a-skill.md](references/creating-a-skill.md) |
+| First, for a new skill or a rework: how others do it | [scout.md](references/scout.md) |
 | Reworking a skill that grew unwieldy | `sqs.py check <skill>`, then the reading pass in [writing-rubric.md](references/writing-rubric.md) |
 | A skill arrived from elsewhere | `sqs.py security <skill>` **before** running it, then `check` |
 | About to commit or publish | `sqs.py all <skill> --strict`, then [publishing.md](references/publishing.md) |
@@ -122,7 +123,6 @@ sqs.py baseline    the findings a tree has agreed to live with, for now
 ```
 
 `evals` reads the eval files and costs nothing. `eval` runs the agent and costs money.
-The two are one letter apart because they are about the same thing at two prices.
 
 Four of them need a word of their own.
 

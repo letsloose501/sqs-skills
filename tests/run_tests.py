@@ -361,6 +361,7 @@ def unit_checks():
     out += dependency_checks()
     out += ranking_checks()
     out += journal_checks()
+    out += scout_checks()
     out += failure_checks()
     out += transcripts_checks()
     out += one_sided_checks()
@@ -1515,6 +1516,77 @@ def failure_checks():
     for key, (have, expected) in got.items():
         if have != expected:
             out.append(f"failures {key}: {have!r}, expected {expected!r}")
+    return out
+
+
+def scout_checks():
+    """`sqs.py scout`: the ledger refuses each shortcut, and stays quiet on a sound pass.
+
+    One skill, one ledger, driven through the CLI the way a user would. Find #1 is the
+    good one (read in full, tried, kept and cited) and must raise nothing; #2 is an A
+    with no try judged on a snippet; #3 is kept but cited nowhere; #4 is tiered with no
+    reason. Coverage must print an unlogged channel as NOT SEARCHED and an empty logged
+    search with its query, and `due` must count days from the last activity.
+    """
+    out = []
+    with tempfile.TemporaryDirectory() as work:
+        root = os.path.join(work, "skills")
+        os.makedirs(os.path.join(root, "demo"))
+        with open(os.path.join(root, "demo", "SKILL.md"), "w", encoding="utf-8") as f:
+            f.write("---\nname: demo\ndescription: Use when demo.\n---\n\n# Demo\n\n"
+                    "Cites https://example.org/good here.\n")
+        env = dict(os.environ, SQS_TODAY="2026-12-12")
+
+        def run(*args):
+            r = subprocess.run([sys.executable, SQS, "scout", *args, "--skills-dir", root],
+                               capture_output=True, text=True, encoding="utf-8", env=env)
+            return r.returncode, r.stdout + r.stderr
+
+        steps = [
+            ("log", "demo", "--channel", "papers", "--query", "demo agents", "--found", "0"),
+            ("add", "demo", "--kind", "repo", "--url", "https://example.org/good",
+             "--title", "Good", "--read", "full"),
+            ("add", "demo", "--kind", "video", "--url", "https://example.org/v",
+             "--title", "Snippet", "--read", "excerpt"),
+            ("add", "demo", "--kind", "article", "--title", "Uncited", "--read", "full"),
+            ("add", "demo", "--kind", "post", "--title", "Reasonless"),
+            ("tier", "demo", "1", "S", "--why", "beats ours", "--result", "try1"),
+            ("tier", "demo", "2", "A", "--why", "looks good"),
+            ("tier", "demo", "3", "A", "--why", "two-pass", "--result", "try3"),
+            ("tier", "demo", "4", "C"),
+            ("keep", "demo", "1"), ("keep", "demo", "3"),
+        ]
+        for step in steps:
+            rc, text = run(*step)
+            if rc != 0:
+                out.append(f"scout {' '.join(step[:3])}: exit {rc}: {text.strip()[:120]}")
+        rc, text = run("add", "demo", "--kind", "repo", "--url", "https://example.org/good",
+                       "--title", "again")
+        if "already in the ledger as #1" not in text:
+            out.append("scout add: a duplicate URL was not refused")
+        rc, text = run("show", "demo")
+        want = {
+            "NOT SEARCHED for local": "local     NOT SEARCHED" in text,
+            "empty search kept with its query": "searched, nothing added (demo agents)" in text,
+            "A without a try": "#2 Snippet: tier A without a try" in text,
+            "A on a snippet": "#2 Snippet: tier A judged on `excerpt`" in text,
+            "kept but uncited": "#3 Uncited: kept but cited nowhere" in text,
+            "tier with no reason": "#4 Reasonless: tier C with no reason" in text,
+            "the good find is quiet": "#1 " not in text.split("problems", 1)[-1],
+        }
+        for name, ok in want.items():
+            if not ok:
+                out.append(f"scout show: {name} - not as expected")
+        rc, _ = run("show", "demo", "--enforce")
+        if rc != 1:
+            out.append(f"scout show --enforce: exit {rc} on a ledger with problems, expected 1")
+        rc, text = run("due", "--days", "60")
+        if "0 skill(s) due" not in text:
+            out.append("scout due: a skill scouted today was reported due")
+        env["SQS_TODAY"] = "2027-03-01"
+        rc, text = run("due", "--days", "60")
+        if "79 days since last scout" not in text:
+            out.append("scout due: an 79-day-old ledger was not reported")
     return out
 
 

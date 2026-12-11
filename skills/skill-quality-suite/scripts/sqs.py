@@ -1267,11 +1267,22 @@ def cmd_new(root, name):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "scout":
+        # its own argument set: a ledger, not a check, and it shares none of the flags below
+        import scout
+        rest = argv[1:]
+        root = None
+        if "--skills-dir" in rest:
+            i = rest.index("--skills-dir")
+            root = rest[i + 1] if i + 1 < len(rest) else None
+            rest = rest[:i] + rest[i + 2:]
+        return scout.main(rest, skills_dir(root))
     ap = argparse.ArgumentParser(prog="sqs.py", add_help=True,
                                  description="quality suite for Agent Skills")
     ap.add_argument("command", help="check | all | " + " | ".join(sorted(MODULES.values()))
                     + " | fix | eval | baseline | explain | rules | harnesses | new | route"
-                    + " | improve | discover | replay")
+                    + " | improve | discover | replay | scout")
     ap.add_argument("args", nargs="*", help="skill names, a rule code, or a new skill's name")
     ap.add_argument("--skills-dir")
     ap.add_argument("--trust-target", action="store_true",

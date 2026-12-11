@@ -48,7 +48,14 @@ this line*. No answer means delete it.
 
 ## Step 4 - write the rules out of the run
 
-Go back to the notes from step 1 and turn each decision into an instruction. Then apply
+**First, see how others do it.** Run the scout pass in [`scout.md`](scout.md): what is
+already installed, skill catalogs, repositories, papers, video lessons, courses and
+docs, each find tiered, the best tried on the task from step 1. The run says what to
+search for; the pass shows what the run alone could not. A find that wins enters the
+rules below with its source cited at the rule it shaped.
+
+Go back to the notes from step 1, and the kept finds, and turn each decision into an
+instruction. Then apply
 the discipline the rules cannot enforce themselves:
 
 - **Steps first, in order.** Each ends on a condition the agent can check. "Every
@@ -105,7 +112,9 @@ which is paid, so the report offers it and never runs it.
 The same discipline, in reverse order.
 
 1. **Search the history first.** The trap you are about to fix may already have been
-   analysed, and the second analysis will contradict the first.
+   analysed, and the second analysis will contradict the first. Then look outside:
+   `sqs.py scout show <skill>` for what was already found, and a scout pass
+   ([`scout.md`](scout.md)) when it is stale or empty.
 2. **Find the passage that produced the behaviour** and rewrite it so the whole class of
    cases falls under it. Appending "and if X, then Y" is overfitting: the patches
    accumulate, start arguing with each other, and eventually nobody dares touch the file.
