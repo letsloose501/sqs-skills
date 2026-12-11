@@ -60,6 +60,18 @@ shortcuts a model takes when it does this from memory.
    the same task. Only a tried find can be S or A: `--result` names what the try
    produced. Say how many tries the pass will take before starting them; a try that
    runs an agent spends the user's usage.
+   - **Prefer a task whose right answer is already on disk**: an edit's cut list, an old
+     brief, a past run's verdict. Then the try gives a number, not an opinion (rezhisser,
+     12.12.2026: an `edl.json` with 11 known cuts scored both detectors).
+   - **The try can fail the skill's own tool instead of the find.** That is a result: write
+     it in the find's `--result` even when the find ends C, and fix the tool in the same
+     landing (the same run showed `shot_lengths.py` calling 11 cuts «1 shot»).
+   - **A weak source that contradicts the skill's own rule lands as a conflict to test**,
+     not as a rule (marketolog: one creator's run against «one material, several first
+     seconds»).
+   - **A check script built from a find is tried on a known-good and a known-bad input
+     before `keep`**, and the numbers quoted are the ones that script prints, not those of
+     the prototype (its self-test first missed its own planted defect).
 7. **Show the board**: `sqs.py scout show <skill>` prints the channel coverage, the tier
    table and the problems. That table, with the tried outputs side by side, is what the
    user sees before anything changes in the skill.
