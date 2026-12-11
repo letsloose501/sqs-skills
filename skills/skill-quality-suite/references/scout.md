@@ -69,6 +69,12 @@ shortcuts a model takes when it does this from memory.
    - **A weak source that contradicts the skill's own rule lands as a conflict to test**,
      not as a rule (marketolog: one creator's run against «one material, several first
      seconds»).
+   - **Run the skill's current check on the same input as the find, planted defects
+     included.** When the baseline catches every plant too, the plants prove only that the
+     find works, not that it adds anything: judge it by what it finds that the baseline does
+     not, and count only what two runs of it agree on (scenarist, 12.12.2026, one case: the
+     viewer lens caught 3 of 3 plants like the grounding lens; grounding was kept for six gaps
+     both of its runs named and no lens did).
    - **A check script built from a find is tried on a known-good and a known-bad input
      before `keep`**, and the numbers quoted are the ones that script prints, not those of
      the prototype (its self-test first missed its own planted defect).
