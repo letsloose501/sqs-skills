@@ -24,7 +24,10 @@ shortcuts a model takes when it does this from memory.
 
 1. **Plan.** `sqs.py scout plan <skill> --topic "<the work, in the words people search
    with>"` prints every channel with a search ready to run. Run two or three topics:
-   the task's name, the result's name, and the trap you hit last time.
+   the task's name, the result's name, and the trap you hit last time. **Read the skill
+   itself in full first**, every reference: a find is "new" only against what the skill
+   already says. The first pass called a rule missing that sat in the skill's own
+   references, because only `SKILL.md` files had been searched.
 2. **Search every channel, and log every search**, the empty ones too:
    `sqs.py scout log <skill> --channel papers --query "..." --found 0`. An unlogged channel
    prints as `NOT SEARCHED`; a logged empty one prints its query, so "there is nothing"
@@ -36,7 +39,11 @@ shortcuts a model takes when it does this from memory.
 4. **Read past the snippet** before tiering. Search summaries and blog retellings get the
    numbers and the mechanism wrong often enough that a tier built on them is a guess:
    open the paper, watch the video (transcript plus frames where the screen matters),
-   read the repository's code, not its README.
+   read the repository's code, not its README. Many repositories at once can go to a
+   reader subagent, but its report is not your reading: mark those finds `abstract`, and
+   open yourself the one passage a tier S or A rests on. Space out calls to one site: a
+   run of quick requests gets a bot check, and a block is waited out or reported, never
+   worked around.
 5. **Tier everything** with a reason: `sqs.py scout tier <skill> <id> B --why "..."`.
 
    | tier | means |
@@ -58,8 +65,8 @@ shortcuts a model takes when it does this from memory.
    user sees before anything changes in the skill.
 8. **Keep the best, where the next run reads it.** For each S and A:
    the rule it changes goes into the skill text, with the source cited at that rule;
-   a finished output from the try goes into the skill's reference works; then
-   `sqs.py scout keep <skill> <id>`. `show` reports a kept find the skill never cites:
+   a finished output from the try goes into the skill's reference works; then, after
+   that edit and not before, `sqs.py scout keep <skill> <id>`. `show` reports a kept find the skill never cites:
    saved where no run reads it is not saved.
 9. **Close**: `sqs.py scout show <skill> --enforce` exits 0, and the edit goes through
    the usual `check` and routing steps.
