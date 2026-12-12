@@ -13,13 +13,21 @@ gets wrong when it does it from memory:
 - a tier needs a reason, and S or A need a tried result and a source read past the
   snippet;
 - a kept find has to be cited somewhere in the skill, or it was saved where nobody reads;
+- a find from the people channel names who the person is and what shows they do the
+  work, and one or two people are not yet the craft: it asks for three;
+- an edit made from the pass is scored before and after on the skill's own metrics, on
+  one task, each score with its grounds, so the change is a number and not "it got better";
 - `due` lists the skills nobody has compared with outside work for N days.
 
     sqs.py scout plan <skill> --topic "..."     the channels, with searches ready to run
     sqs.py scout log  <skill> --channel video --query "..." --found 3
     sqs.py scout add  <skill> --kind repo --url URL --title "..." [--read full]
+    sqs.py scout add  <skill> --kind practitioner --url URL --title "..." --who "..."
     sqs.py scout tier <skill> ID S --why "..." [--result PATH_OR_NOTE] [--read full]
     sqs.py scout keep <skill> ID
+    sqs.py scout before <skill> --task "..." --metric "Name=4: grounds" [--metric ...]
+    sqs.py scout after  <skill> --metric "Name=7: grounds" [--metric ...]
+    sqs.py scout delta  <skill> [--format json]
     sqs.py scout show <skill> [--format json] [--enforce]
     sqs.py scout due [--days 60]
 
@@ -29,9 +37,14 @@ tools; this records what was searched, found, tried and kept. The ledger lives i
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from urllib.parse import quote, quote_plus
 
 TIERS = ("S", "A", "B", "C", "D")
@@ -52,8 +65,20 @@ CHANNELS = {
     "video": ("video", "talk"),
     "courses": ("course", "webinar"),
     "articles": ("article", "docs", "post", "thread"),
+    # People who do the work for a living, not tools built for it: their own account of
+    # how they work (practitioner), what they argue about with peers (forum), an interview,
+    # a project taken apart after the fact (case), a recording of the work being done
+    # (stream). The question here is what a person does, skips and checks, not what a
+    # tool can do.
+    "people": ("practitioner", "forum", "interview", "case", "stream"),
 }
 KIND_TO_CHANNEL = {k: ch for ch, kinds in CHANNELS.items() for k in kinds}
+# One person's habit is not the craft's method (memory: one track is not an artist's
+# method). Below this many different people the people channel is a lead, not a finding.
+MIN_PEOPLE = 3
+# One judge scoring 1-10: the same picture got 8 from one judge and 5 from another
+# (dizayn blind compare, 12.12.2026, seen once). A smaller gap is reported as noise.
+NOISE = 3
 
 
 def today():
@@ -120,6 +145,18 @@ def plan_lines(skill, topic, skills_root):
         "           Signing up creates an account and accepts terms: ask the user each time,",
         "           never type a password; a public recording comes before a registration.",
         "articles   official docs, engineering blogs, threads: a web search, then the page itself.",
+        "people     how people who do this for a living actually work (not tools built for it):",
+        "           what they do first, what they skip, what they check, how long it takes.",
+        f'           yt-dlp "ytsearch15:how I {t} workflow" --flat-playlist --print "%(id)s  %(view_count)s  %(title)s"',
+        f'           yt-dlp "ytsearch15:{t} process breakdown" (also: "day in the life", "behind the scenes")',
+        f"           https://hn.algolia.com/api/v1/search?query={qp}&tags=story   (open API)",
+        f"           https://api.stackexchange.com/2.3/search/advanced?q={q}&site=<site>&sort=votes",
+        f'           web search: "{t}" site:reddit.com, and the craft\'s own forums and chats',
+        "           (reddit.com and api.hh.ru answer 403 to a plain request, checked 12.12.2026:",
+        "           a web search or the browser, not a script)",
+        f'           in the user\'s language too: "как я {t}", habr.com, vc.ru, Telegram channels',
+        "           Log who each person is: `scout add --who` names the work that shows they do",
+        "           it (credits, portfolio, a job). Want three different people, not one.",
     ]
 
 
@@ -155,6 +192,19 @@ def problems(data, skill_root=None):
             if needle not in text:
                 out.append(f"{tag}: kept but cited nowhere in the skill; "
                            "saved where no run reads it")
+        if KIND_TO_CHANNEL.get(it["kind"]) == "people" and not it.get("who"):
+            out.append(f"{tag}: a person with no --who; name them and the work that shows "
+                       "they do this (credits, portfolio, a job)")
+    if "searches" in data:
+        for ch, state in coverage(data):
+            if state == "NOT SEARCHED":
+                out.append(f"channel `{ch}` not searched; log the search, an empty one too")
+        people = {it["who"].strip().lower() for it in data["items"]
+                  if KIND_TO_CHANNEL.get(it["kind"]) == "people" and it.get("who")}
+        if 0 < len(people) < MIN_PEOPLE:
+            out.append(f"people: {len(people)} person(s); one or two people's habits are not "
+                       f"the craft, find {MIN_PEOPLE} before a rule rests on them")
+    out += pass_problems(data)
     return out
 
 
@@ -174,6 +224,249 @@ def coverage(data):
     return rows
 
 
+# --- before / after: what the edit changed, on the skill's own metrics -----------------
+
+METRICS_HEAD = re.compile(r"^#{1,6}\s+.*(metrics|метрик)", re.I)
+ANY_HEAD = re.compile(r"^#{1,6}\s")
+TABLE_ROW = re.compile(r"^\s*\|\s*([^|]+?)\s*\|")
+BOLD_ITEM = re.compile(r"^\s*[-*+]\s+\*\*([^*]+?)[:.]?\*\*")
+
+
+def skill_metrics(skill_root):
+    """{section heading: [metric names]} from every Metrics section of the skill.
+
+    The convention `skill_standards.py` checks: a heading with «Metrics» or «Метрики»,
+    then table rows (the name is the first cell) or list items (the name is in bold).
+    """
+    sections = {}
+    for base, _, files in os.walk(skill_root):
+        for name in sorted(files):
+            if not name.endswith(".md"):
+                continue
+            path = os.path.join(base, name)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    lines = f.read().splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            current = None
+            for line in lines:
+                if METRICS_HEAD.match(line):
+                    current = f"{os.path.relpath(path, skill_root)}: {line.lstrip('#').strip()}"
+                    sections[current] = []
+                    continue
+                if ANY_HEAD.match(line):
+                    current = None
+                    continue
+                if current is None:
+                    continue
+                m = TABLE_ROW.match(line) or BOLD_ITEM.match(line)
+                if not m:
+                    continue
+                cell = m.group(1).strip().strip("*").strip()
+                if not cell or set(cell) <= set("-: ") or cell.lower() in ("metric", "метрика"):
+                    continue
+                sections[current].append(cell)
+    return {k: v for k, v in sections.items() if v}
+
+
+def parse_metric(arg):
+    """'Name=7: grounds' -> (name, 7, grounds); raises ValueError with what is missing."""
+    m = re.match(r"^\s*(.+?)\s*=\s*(\d{1,2})\s*(?::\s*(.*))?$", arg, re.S)
+    if not m:
+        raise ValueError(f'`{arg}`: write it as "Name=7: the grounds"')
+    name, score, why = m.group(1), int(m.group(2)), (m.group(3) or "").strip()
+    if not 1 <= score <= 10:
+        raise ValueError(f"`{name}`: a score is 1 to 10, got {score}")
+    if not why:
+        raise ValueError(f"`{name}={score}`: no grounds. Say what in the output earned it, "
+                         "in a sentence a reader could check")
+    return name, score, why
+
+
+def tree_hash(skill_root):
+    h = hashlib.sha256()
+    for base, dirs, files in os.walk(skill_root):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".git"))
+        for name in sorted(files):
+            path = os.path.join(base, name)
+            h.update(os.path.relpath(path, skill_root).replace(os.sep, "/").encode())
+            with open(path, "rb") as f:
+                h.update(f.read())
+    return h.hexdigest()[:16]
+
+
+def sqs_score(skill_root, skill, skills_root):
+    """`check --score` on a temporary copy named after the skill, for both sides alike.
+
+    Before is usually a scratch copy and after the installed folder. Scored where they lie,
+    the copy loses points the edit never caused: SP004 for a folder name unlike `name:`
+    and ST003 for every relative link to a sibling skill (rolik, 12.12.2026: 83 on the
+    copy, 99 in place, same files). Copying both sides the same way keeps whatever such
+    findings remain equal on both, so they cancel in the change.
+    """
+    sqs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sqs.py")
+    tmp = tempfile.mkdtemp(prefix="sqs-score-")
+    try:
+        target = os.path.join(tmp, skill)
+        shutil.copytree(skill_root, target,
+                        ignore=shutil.ignore_patterns("__pycache__", ".git"))
+        run = subprocess.run([sys.executable, sqs, "check", target, "--score",
+                              "--skills-dir", skills_root],
+                             capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=300)
+        m = re.search(r"score (\d+)/100", run.stdout)
+        return int(m.group(1)) if m else None
+    except (OSError, subprocess.SubprocessError, shutil.Error):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def objective(skill_root, data, skill, skills_root):
+    """Numbers the edit changed that need no judge. None means not measured, never 0."""
+    md_lines, skill_lines = 0, None
+    for base, dirs, files in os.walk(skill_root):
+        dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git")]
+        for name in files:
+            if name.endswith(".md"):
+                with open(os.path.join(base, name), encoding="utf-8", errors="replace") as f:
+                    n = sum(1 for _ in f)
+                md_lines += n
+                if name == "SKILL.md" and base == skill_root:
+                    skill_lines = n
+    cited = None
+    if data.get("items"):
+        bad = problems({"items": [it for it in data["items"] if it.get("kept")]}, skill_root)
+        kept = sum(1 for it in data["items"] if it.get("kept"))
+        cited = kept - sum(1 for p in bad if "cited nowhere" in p)
+    return {"sqs check score (/100)": sqs_score(skill_root, skill, skills_root),
+            "SKILL.md lines": skill_lines,
+            "all .md lines": md_lines, "kept finds cited in the skill": cited}
+
+
+def snapshot(stage, skill_root, data, metric_args, task, skill, skills_root, live_root=None):
+    """One side of a before/after pair. Returns (record, error).
+
+    Names are checked against the scored version and the live one together: an edit that
+    adds a metric still needs the old version scored on it, or the change on the new
+    metric is never measured.
+    """
+    try:
+        scores = [parse_metric(m) for m in metric_args]
+    except ValueError as e:
+        return None, str(e)
+    if not scores:
+        return None, "give the skill's metrics: --metric \"Name=4: grounds\" once per metric"
+    names = [n for n, _, _ in scores]
+    sections = skill_metrics(skill_root)
+    if live_root and os.path.abspath(live_root) != os.path.abspath(skill_root):
+        for k, v in skill_metrics(live_root).items():
+            have = sections.setdefault(k, [])
+            have += [n for n in v if n not in have]
+    known = {n.lower(): n for ns in sections.values() for n in ns}
+    if sections:
+        unknown = [n for n in names if n.lower() not in known]
+        if unknown:
+            return None, ("not a metric of this skill: " + ", ".join(unknown)
+                          + "\n  its metrics: " + "; ".join(
+                              f"{s} -> {', '.join(ns)}" for s, ns in sections.items()))
+        if len(sections) == 1:
+            (only,) = sections.values()
+            missing = [n for n in only if n.lower() not in {x.lower() for x in names}]
+            if missing:
+                return None, "score every metric of the skill, missing: " + ", ".join(missing)
+    rec = {"stage": stage, "date": today(), "hash": tree_hash(skill_root),
+           "metrics": {known.get(n.lower(), n): {"score": s, "why": w} for n, s, w in scores},
+           "objective": objective(skill_root, data, skill, skills_root)}
+    if task:
+        rec["task"] = task
+    return rec, None
+
+
+def open_pass(data):
+    passes = data.get("passes") or []
+    if passes and "after" not in passes[-1]:
+        return passes[-1]
+    return None
+
+
+def pass_problems(data):
+    out = []
+    for i, p in enumerate(data.get("passes") or [], 1):
+        if "after" not in p:
+            continue
+        b, a = p["before"], p["after"]
+        if b["hash"] == a["hash"]:
+            out.append(f"change pass {i}: the skill's files are identical before and after; "
+                       "nothing was changed, so nothing was measured")
+        if set(b["metrics"]) != set(a["metrics"]):
+            out.append(f"change pass {i}: before and after scored different metrics; "
+                       "a change is read only on the same ones")
+    return out
+
+
+def delta_rows(p):
+    b, a = p["before"], p.get("after")
+    rows = []
+    for name, bv in b["metrics"].items():
+        av = (a or {}).get("metrics", {}).get(name)
+        d = None if av is None else av["score"] - bv["score"]
+        rows.append({"metric": name, "before": bv["score"], "after": av and av["score"],
+                     "delta": d, "noise": d is not None and abs(d) < NOISE,
+                     "why_before": bv["why"], "why_after": av and av["why"]})
+    obj = []
+    for name, bv in b["objective"].items():
+        av = (a or {}).get("objective", {}).get(name)
+        d = None if bv is None or av is None else av - bv
+        obj.append({"measure": name, "before": bv, "after": av, "delta": d})
+    return rows, obj
+
+
+def fmt_delta(d):
+    return "-" if d is None else (f"+{d}" if d > 0 else str(d))
+
+
+def render_delta(data):
+    passes = data.get("passes") or []
+    if not passes:
+        return ("no change pass yet: `scout before <skill> --task ... --metric ...` "
+                "before the edit, `scout after` once it is made")
+    p = passes[-1]
+    rows, obj = delta_rows(p)
+    a = p.get("after")
+    head = (f"change: {data['skill']}   before {p['before']['date']} ({p['before']['hash']})"
+            f"   after {a['date'] + ' (' + a['hash'] + ')' if a else 'NOT SCORED YET'}")
+    lines = [head]
+    if p["before"].get("task"):
+        lines.append(f"scored on: {p['before']['task']}")
+    lines += ["", "| metric | before | after | change | grounds for the after score |",
+              "|---|---|---|---|---|"]
+    for r in rows:
+        mark = " (noise?)" if r["noise"] and r["delta"] else ""
+        lines.append(f"| {r['metric']} | {r['before']} | {r['after'] or '-'} | "
+                     f"{fmt_delta(r['delta'])}{mark} | {r['why_after'] or ''} |")
+    scored = [r for r in rows if r["delta"] is not None]
+    if scored:
+        bsum = sum(r["before"] for r in scored)
+        asum = sum(r["after"] for r in scored)
+        lines.append(f"| **mean** | {bsum / len(scored):.1f} | {asum / len(scored):.1f} | "
+                     f"{fmt_delta(round((asum - bsum) / len(scored), 1))} | |")
+    lines += ["", "| measured without a judge | before | after | change |", "|---|---|---|---|"]
+    for o in obj:
+        show = lambda v: "not measured" if v is None else v  # noqa: E731
+        lines.append(f"| {o['measure']} | {show(o['before'])} | {show(o['after'])} | "
+                     f"{fmt_delta(o['delta'])} |")
+    if any(r["noise"] and r["delta"] for r in rows):
+        lines += ["", f"(noise?) = a change under {NOISE} points from one judge: one picture "
+                  "scored 8 and 5 from two judges (dizayn, 12.12.2026, seen once). Score it "
+                  "again blind, or report it as no clear change."]
+    bad = pass_problems({"passes": [p]})
+    if bad:
+        lines += ["", "problems"] + [f"  {x}" for x in bad]
+    return "\n".join(lines)
+
+
 def render(data, skill_root=None):
     items = data["items"]
     tried = sum(1 for it in items if it.get("result"))
@@ -189,6 +482,8 @@ def render(data, skill_root=None):
               "|---|---|---|---|---|---|---|---|"]
     for it in ranked:
         title = it["title"] + (f" ({it['url']})" if it.get("url") else "")
+        if it.get("who"):
+            title += f" [who: {it['who']}]"
         lines.append(f"| {it.get('tier') or '-'} | {it['id']} | {it['kind']} | "
                      f"{it.get('read', 'unopened')} | {'yes' if it.get('result') else 'no'} | "
                      f"{'yes' if it.get('kept') else ''} | {title} | {it.get('why', '')} |")
@@ -198,6 +493,8 @@ def render(data, skill_root=None):
     untiered = sum(1 for it in items if not it.get("tier"))
     if untiered:
         lines.append(f"  {untiered} find(s) not tiered yet")
+    if data.get("passes"):
+        lines += ["", render_delta(data)]
     return "\n".join(lines), bad
 
 
@@ -225,7 +522,8 @@ def due(skills_root, ldir, days):
 def main(argv, skills_root):
     ap = argparse.ArgumentParser(prog="sqs.py scout",
                                  description="how others do what a skill does: a ledger")
-    ap.add_argument("action", choices=("plan", "log", "add", "tier", "keep", "show", "due"))
+    ap.add_argument("action", choices=("plan", "log", "add", "tier", "keep", "show", "due",
+                                       "before", "after", "delta"))
     ap.add_argument("rest", nargs="*", help="the skill, then an id and a tier for `tier`")
     ap.add_argument("--ledger-dir")
     ap.add_argument("--topic", help="plan: what to search for (default: the skill's name)")
@@ -236,6 +534,13 @@ def main(argv, skills_root):
     ap.add_argument("--url")
     ap.add_argument("--title")
     ap.add_argument("--read", choices=READ, help="how far the source was read")
+    ap.add_argument("--who", help="add, people channel: who the person is and the work that "
+                                  "shows they do this (credits, portfolio, a job)")
+    ap.add_argument("--task", help="before: the one task both versions are scored on")
+    ap.add_argument("--metric", action="append", default=[],
+                    help='before/after: "Name=7: grounds", once per metric of the skill')
+    ap.add_argument("--skill-dir", help="before/after: score a copy of the skill instead "
+                                        "(the version before the edit, restored from git)")
     ap.add_argument("--why", help="tier: the grounds, in one sentence")
     ap.add_argument("--result", help="tier: what the try produced (a path or one line)")
     ap.add_argument("--days", type=int, default=60, help="due: older than this counts")
@@ -288,11 +593,74 @@ def main(argv, skills_root):
             old = next(it for it in data["items"] if it.get("url") == a.url)
             print(f"already in the ledger as #{old['id']}: {old['title']}")
             return 0
+        if KIND_TO_CHANNEL[a.kind] == "people" and not a.who:
+            print("scout add: a person needs --who: who they are and the work that shows "
+                  "they do this (credits, portfolio, a job). Someone who only talks about "
+                  "the craft is an article, not a practitioner", file=sys.stderr)
+            return 2
         ident = max([it["id"] for it in data["items"]], default=0) + 1
-        data["items"].append({"id": ident, "kind": a.kind, "title": a.title, "url": a.url,
-                              "read": a.read or "unopened", "date": today()})
+        rec = {"id": ident, "kind": a.kind, "title": a.title, "url": a.url,
+               "read": a.read or "unopened", "date": today()}
+        if a.who:
+            rec["who"] = a.who
+        data["items"].append(rec)
         save(path, data)
         print(f"#{ident} added ({a.kind}, {a.read or 'unopened'})")
+        return 0
+
+    if a.action in ("before", "after"):
+        root = os.path.abspath(os.path.expanduser(a.skill_dir)) if a.skill_dir else skill_root
+        if not os.path.isfile(os.path.join(root, "SKILL.md")):
+            print(f"scout {a.action}: no SKILL.md in {root}", file=sys.stderr)
+            return 2
+        current = open_pass(data)
+        if a.action == "before" and current:
+            print(f"scout before: a pass opened {current['before']['date']} has no `after` "
+                  "yet; score it, or it stays the open one", file=sys.stderr)
+            return 2
+        if a.action == "after" and not current:
+            print("scout after: no `before` to compare with. Restore the old version from git "
+                  "into a scratch folder and score it with `before --skill-dir`, the same "
+                  "task, then `after`", file=sys.stderr)
+            return 2
+        if a.action == "before" and not a.task:
+            print("scout before: --task names the one task both versions are scored on "
+                  "(the try's task, a real past run)", file=sys.stderr)
+            return 2
+        rec, err = snapshot(a.action, root, data, a.metric, a.task, skill, skills_root,
+                            live_root=skill_root)
+        if err:
+            print(f"scout {a.action}: {err}", file=sys.stderr)
+            return 2
+        if a.action == "after":
+            missing = set(current["before"]["metrics"]) - set(rec["metrics"])
+            if missing:
+                print("scout after: score the same metrics as before, missing: "
+                      + ", ".join(sorted(missing)), file=sys.stderr)
+                return 2
+            if rec["hash"] == current["before"]["hash"]:
+                print("scout after: the skill's files are the same as at `before`; make the "
+                      "edit first, or point --skill-dir at the edited copy", file=sys.stderr)
+                return 2
+            current["after"] = rec
+        else:
+            data.setdefault("passes", []).append({"before": rec})
+        save(path, data)
+        print(f"{a.action} scored: " + ", ".join(
+            f"{n} {v['score']}" for n, v in rec["metrics"].items()))
+        if a.action == "after":
+            print("\n" + render_delta(data))
+        return 0
+
+    if a.action == "delta":
+        if a.format == "json":
+            passes = data.get("passes") or []
+            rows, obj = delta_rows(passes[-1]) if passes else ([], [])
+            print(json.dumps({"skill": skill, "pass": passes[-1] if passes else None,
+                              "metrics": rows, "measured": obj,
+                              "problems": pass_problems(data)}, ensure_ascii=False, indent=2))
+        else:
+            print(render_delta(data))
         return 0
 
     if a.action in ("tier", "keep"):

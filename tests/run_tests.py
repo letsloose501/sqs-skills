@@ -1587,6 +1587,61 @@ def scout_checks():
         rc, text = run("due", "--days", "60")
         if "79 days since last scout" not in text:
             out.append("scout due: an 79-day-old ledger was not reported")
+
+        # The people channel: a person needs --who, and one person is not the craft.
+        rc, _ = run("add", "demo", "--kind", "practitioner", "--title", "Nobody")
+        if rc != 2:
+            out.append(f"scout add: a practitioner with no --who exited {rc}, expected 2")
+        run("add", "demo", "--kind", "practitioner", "--title", "Editor",
+            "--who", "film editor, credits on two features")
+        rc, text = run("show", "demo")
+        if "people: 1 person(s)" not in text:
+            out.append("scout show: one practitioner was not flagged as short of three")
+        if "channel `local` not searched" not in text:
+            out.append("scout show: an unsearched channel is not listed as a problem")
+
+        # Before / after on the skill's own metrics: each shortcut refused, then the table.
+        skill_md = os.path.join(root, "demo", "SKILL.md")
+        with open(skill_md, "a", encoding="utf-8") as f:
+            f.write("\n## Metrics\n\n| Metric | Score 1 | Score 10 |\n|---|---|---|\n"
+                    "| Clarity | 1 = muddled | 10 = plain |\n| Speed | 1 = slow | 10 = fast |\n")
+        both = ("--metric", "Clarity=4: two terms undefined", "--metric", "Speed=5: one step")
+        refused = {
+            "after with no before": ("after", "demo", *both),
+            "before with no task": ("before", "demo", *both),
+            "a score with no grounds": ("before", "demo", "--task", "t",
+                                        "--metric", "Clarity=4", "--metric", "Speed=5: x"),
+            "a metric the skill does not have": ("before", "demo", "--task", "t", *both,
+                                                 "--metric", "Vibes=5: x"),
+            "a metric left out": ("before", "demo", "--task", "t",
+                                  "--metric", "Clarity=4: x"),
+            "a score over 10": ("before", "demo", "--task", "t",
+                                "--metric", "Clarity=11: x", "--metric", "Speed=5: x"),
+        }
+        for name, args in refused.items():
+            rc, _ = run(*args)
+            if rc != 2:
+                out.append(f"scout {args[0]}: {name} exited {rc}, expected 2")
+        rc, text = run("before", "demo", "--task", "demo task", *both)
+        if rc != 0:
+            out.append(f"scout before: a sound before exited {rc}: {text.strip()[:120]}")
+        rc, _ = run("after", "demo", "--metric", "Clarity=8: x", "--metric", "Speed=6: x")
+        if rc != 2:
+            out.append(f"scout after: unchanged files exited {rc}, expected 2")
+        with open(skill_md, "a", encoding="utf-8") as f:
+            f.write("\nEvery term is defined where it first appears.\n")
+        rc, text = run("after", "demo", "--metric", "Clarity=8: every term defined",
+                       "--metric", "Speed=6: same steps")
+        want = {
+            "after exits 0": rc == 0,
+            "a real change printed": "| Clarity | 4 | 8 | +4 |" in text,
+            "a small change marked": "| Speed | 5 | 6 | +1 (noise?) |" in text,
+            "the mean": "| **mean** | 4.5 | 7.0 | +2.5 |" in text,
+            "the check score measured": "| sqs check score (/100) | not measured" not in text,
+        }
+        for name, ok in want.items():
+            if not ok:
+                out.append(f"scout after: {name} - not as expected")
     return out
 
 
