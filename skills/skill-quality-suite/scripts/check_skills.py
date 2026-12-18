@@ -667,6 +667,29 @@ def clear_marker():
         pass
 
 
+# Exit 2 sends the model back; without a limit, an error it cannot fix would hold the
+# session forever. Three returns per session, then a systemMessage and exit 0 (the same
+# shape as on-stop.sh in the Claude Code team's best-practices article, 16.12.2026).
+TRIES = MARKER + ".stop-tries"
+TRIES_LIMIT = 3
+
+
+def stop_tries(session, bump):
+    try:
+        with open(TRIES, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    n = state.get("n", 0) if state.get("session") == session else 0
+    n = n + 1 if bump else 0
+    try:
+        with open(TRIES, "w", encoding="utf-8") as f:
+            json.dump({"session": session, "n": n}, f)
+    except OSError:
+        pass
+    return n
+
+
 def positional(argv):
     """Skill names from the arguments - without mistaking `--skills-dir <path>` for one."""
     out, skip = [], False
@@ -694,17 +717,18 @@ def main():
         return 0                          # on PostToolUse we only mark, never judge
 
     touched = None
+    session = ""
     if stop:
         try:
             payload = json.load(sys.stdin)
         except Exception:
             payload = {}
-        if payload.get("stop_hook_active"):
-            return 0                      # the stop was already blocked - do not loop
+        session = str(payload.get("session_id", ""))
+        # No early return on stop_hook_active, and the marker stays until a clean run: a
+        # blocked stop is re-checked after the fix. The loop is bounded by stop_tries().
         touched = read_marker()
         if not touched:
             return 0                      # no skill was touched this turn, nothing to check
-        clear_marker()
 
     every = sorted(
         d for d in os.listdir(SKILLS_DIR)
@@ -764,10 +788,26 @@ def main():
                   else "Skills were edited, the check has remarks:", file=sys.stderr)
             print("\n".join(lines), file=sys.stderr)
         if not total_err:
+            if stop:
+                clear_marker()
+                stop_tries(session, bump=False)
             return 0
+        if not stop:
+            return 1
         # in hook mode exit code 2 is the only one the harness passes to the model;
         # with code 1 the message would settle in a log and nobody would read it
-        return 2 if stop else 1
+        n = stop_tries(session, bump=True)
+        if n > TRIES_LIMIT:
+            clear_marker()
+            stop_tries(session, bump=False)
+            first = next((ln.strip() for ln in lines if ln.lstrip().startswith("⛔")), "")
+            # a notice for the user: stderr on exit 0 reaches nobody, systemMessage does
+            print(json.dumps({"systemMessage":
+                f"check_skills.py: {total_err} error(s) still there after {TRIES_LIMIT} "
+                f"tries, stop let through. {first[:300]}"}))
+            return 0
+        print(f"Attempt {n} of {TRIES_LIMIT}.", file=sys.stderr)
+        return 2
 
     print("\n".join(lines))
     print()

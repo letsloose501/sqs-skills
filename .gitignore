@@ -5,3 +5,6 @@ __pycache__/
 .sqs/
 sqs.sarif
 sqs-findings.json
+
+# Stop-hook retry counter (exit 2 at most three times per session)
+*.stop-tries
